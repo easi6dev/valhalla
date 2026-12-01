@@ -62,7 +62,10 @@ if(TARGET valhalla)
     )
 else()
     # Standalone build - link against pre-built library
-    set(VALHALLA_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/main/resources/lib/linux-amd64")
+    # Override with -DVALHALLA_LIB_DIR=... to link another architecture's library
+    if(NOT DEFINED VALHALLA_LIB_DIR)
+        set(VALHALLA_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/main/resources/lib/linux-amd64")
+    endif()
     find_library(VALHALLA_LIBRARY
         NAMES valhalla
         PATHS ${VALHALLA_LIB_DIR}
