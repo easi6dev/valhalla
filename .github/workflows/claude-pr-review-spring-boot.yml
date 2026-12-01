@@ -264,7 +264,7 @@ jobs:
           prompt: ${{ env.REVIEW_PROMPT }}
           claude_args: |
             --max-turns 20
-            --model sonnet
+            --model claude-sonnet-5-5
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Read,Glob,Grep,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*),Bash(gh pr review:*)"
 
   # SQL/Liquibase migration review (only when SQL files changed)
@@ -324,7 +324,7 @@ jobs:
           prompt: ${{ env.REVIEW_PROMPT }}
           claude_args: |
             --max-turns 20
-            --model sonnet
+            --model claude-sonnet-5-5
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Read,Glob,Grep,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*),Bash(gh pr review:*)"
 
   # Interactive review via @claude mention (not gated by IGNORE CLAUDE)
@@ -356,5 +356,5 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           claude_args: |
             --max-turns 20
-            --model sonnet
+            --model claude-sonnet-5-5
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Read,Glob,Grep,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*),Bash(gh pr review:*)"
