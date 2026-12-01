@@ -251,7 +251,7 @@ jobs:
             echo "${EOF_MARKER}"
           } >> "$GITHUB_ENV"
 
-      - uses: anthropics/claude-code-action@v1.0.74
+      - uses: anthropics/claude-code-action@cc98b3ae241b0fcfb6a42a2690751afffecb4452 # v1.0.278
         env:
           ANTHROPIC_BASE_URL: ${{ secrets.ORG_LITELLM_ENDPOINT }}
           CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: 1
@@ -311,7 +311,7 @@ jobs:
             echo "${EOF_MARKER}"
           } >> "$GITHUB_ENV"
 
-      - uses: anthropics/claude-code-action@v1.0.74
+      - uses: anthropics/claude-code-action@cc98b3ae241b0fcfb6a42a2690751afffecb4452 # v1.0.278
         env:
           ANTHROPIC_BASE_URL: ${{ secrets.ORG_LITELLM_ENDPOINT }}
           CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: 1
@@ -345,7 +345,7 @@ jobs:
           fi
           gh --version
 
-      - uses: anthropics/claude-code-action@v1.0.74
+      - uses: anthropics/claude-code-action@cc98b3ae241b0fcfb6a42a2690751afffecb4452 # v1.0.278
         env:
           ANTHROPIC_BASE_URL: ${{ secrets.ORG_LITELLM_ENDPOINT }}
           CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: 1
