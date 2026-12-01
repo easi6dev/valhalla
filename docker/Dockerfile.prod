@@ -115,9 +115,14 @@ RUN --mount=type=cache,id=ccache-arm64,target=/root/.ccache \
     cmake --build build-jni-arm64 -j"$(nproc)" && \
     cp build-jni-arm64/libs/native/libvalhalla_jni.so /out/lib/linux-arm64/
 
-# Fail the build if anything staged is not an arm64 binary.
+# Fail the build if anything staged is not an arm64 binary, or if libvalhalla
+# links libraries the amd64 build does not need (see --as-needed in the
+# toolchain file): consumers' runtime images do not ship them.
 RUN file /out/lib/linux-arm64/* \
  && ! file /out/lib/linux-arm64/* | grep -v 'ARM aarch64' \
+ && llvm-readelf-18 -d /out/lib/linux-arm64/libvalhalla.so | grep NEEDED \
+ && ! llvm-readelf-18 -d /out/lib/linux-arm64/libvalhalla.so | grep NEEDED \
+      | grep -E 'libminizip|librttopo|libfreexl|libproj|libxml2|libssl' \
  && echo "✅ arm64 native libs verified"
 
 # ============================================
