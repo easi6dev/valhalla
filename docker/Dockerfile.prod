@@ -3,7 +3,12 @@
 # ============================================
 # Multi-stage build — single image serves two purposes:
 #   1. Tile generation  (valhalla_build_tiles, valhalla_build_admins)
-#   2. JNI JAR          (/app/valhalla-jni.jar with bundled native libs)
+#   2. JNI JAR          (/app/valhalla-jni.jar with bundled native libs for
+#                        linux-amd64 and linux-arm64)
+#
+# The image itself is linux/amd64. The arm64 native libs in the JAR are
+# cross-compiled on the amd64 builder (stage "arm64-natives"), so no QEMU or
+# ARM runner is needed.
 #
 # Base OS: Ubuntu 22.04 (jammy)
 #   - GCC 11 default
@@ -16,6 +21,109 @@
 #     -v /admin:/valhalla/admin -v /cfg:/valhalla/config \
 #     valhalla:local valhalla_build_tiles -c /valhalla/config/build.json /valhalla/osm/region.osm.pbf
 # ============================================
+
+# ============================================
+# Stage 0: arm64 native libs (cross-compiled on amd64)
+# ============================================
+# Produces /out/lib/linux-arm64/ — libvalhalla.so*, libvalhalla_jni.so and
+# libprotobuf-lite.so.23 — which the builder stage bundles into the JAR.
+# Compiling natively under QEMU took over an hour; cross-compiling takes about
+# as long as the amd64 build. Toolchain: docker/toolchain-aarch64-clang.cmake.
+FROM --platform=linux/amd64 ubuntu:22.04 AS arm64-natives
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# ca-certificates is installed first because the kernel.org mirror is https.
+# apt sources: amd64 from the kernel.org mirror (same reason as the builder
+# stage), arm64 from ports.ubuntu.com, clang 18 from apt.llvm.org, and the
+# toolchain PPA for the arm64 GCC 13 libstdc++.
+RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries \
+    && apt-get update && apt-get install -y software-properties-common wget gnupg ca-certificates \
+    && add-apt-repository -y ppa:ubuntu-toolchain-r/test \
+    && wget -qO /etc/apt/trusted.gpg.d/apt.llvm.org.asc https://apt.llvm.org/llvm-snapshot.gpg.key \
+    && echo "deb [arch=amd64] http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" > /etc/apt/sources.list.d/llvm.list \
+    && dpkg --add-architecture arm64 \
+    && sed -i 's|http://security.ubuntu.com/ubuntu|https://mirrors.edge.kernel.org/ubuntu|g; s|http://archive.ubuntu.com/ubuntu|https://mirrors.edge.kernel.org/ubuntu|g' /etc/apt/sources.list \
+    && sed -i 's|^deb http|deb [arch=amd64] http|' /etc/apt/sources.list \
+    && printf 'deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports %s main universe\n' jammy jammy-updates jammy-security > /etc/apt/sources.list.d/arm64.list \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN apt-get update && apt-get install -y \
+    # Host (amd64) toolchain and build-time programs
+    clang-18 lld-18 cmake ninja-build git pkg-config ccache file \
+    protobuf-compiler libboost-dev openjdk-17-jdk-headless \
+    spatialite-bin libsqlite3-mod-spatialite \
+    # Target (arm64) headers and libraries
+    libc6-dev:arm64 libstdc++-13-dev:arm64 \
+    libcurl4-openssl-dev:arm64 libssl-dev:arm64 \
+    libprotobuf-dev:arm64 \
+    libsqlite3-dev:arm64 libspatialite-dev:arm64 \
+    liblz4-dev:arm64 libgeos-dev:arm64 libgeos++-dev:arm64 \
+    libluajit-5.1-dev:arm64 zlib1g-dev:arm64 libexpat1-dev:arm64 \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+
+WORKDIR /build
+COPY . .
+
+# libvalhalla — same options as Step A of the builder stage.
+RUN --mount=type=cache,id=ccache-arm64,target=/root/.ccache \
+    cmake -G Ninja -B build-arm64 \
+      -DCMAKE_TOOLCHAIN_FILE=/build/docker/toolchain-aarch64-clang.cmake \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+      -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+      -DBUILD_SHARED_LIBS=ON \
+      -DENABLE_TESTS=OFF \
+      -DENABLE_SERVICES=OFF \
+      -DENABLE_PYTHON_BINDINGS=OFF \
+      -DENABLE_NODE_BINDINGS=OFF \
+      -DENABLE_JAVA_BINDINGS=OFF \
+      -DENABLE_SINGLE_FILES_WERROR=OFF \
+    && cmake --build build-arm64 --target valhalla -j"$(nproc)" \
+    && DEST=/out/lib/linux-arm64 && mkdir -p "$DEST" \
+    && VERSIONED=$(find build-arm64 -name 'libvalhalla.so.[0-9]*' -type f | sort -V | tail -1) \
+    && if [ -z "$VERSIONED" ]; then echo "❌ arm64 libvalhalla.so.* not found" && exit 1; fi \
+    && SONAME=$(basename "$VERSIONED") \
+    && MAJOR=$(echo "$SONAME" | grep -oP '(?<=\.so\.)\d+') \
+    && cp "$VERSIONED" "$DEST/$SONAME" \
+    && cp "$VERSIONED" "$DEST/libvalhalla.so.${MAJOR}" \
+    && cp "$VERSIONED" "$DEST/libvalhalla.so" \
+    && cp /usr/lib/aarch64-linux-gnu/libprotobuf-lite.so.23 "$DEST/"
+
+# libvalhalla_jni — links against the arm64 libvalhalla staged above.
+# jni.h / jni_md.h are identical across Linux architectures, so the host JDK's
+# headers are used; libjvm is not linked.
+RUN --mount=type=cache,id=ccache-arm64,target=/root/.ccache \
+    JAVA_HOME=$(dirname $(dirname $(readlink -f $(which javac)))) && \
+    mkdir -p build/src/valhalla/proto && \
+    protoc --proto_path=proto/descriptors --cpp_out=build/src/valhalla/proto proto/descriptors/*.proto && \
+    cmake -G Ninja -B build-jni-arm64 -S src/bindings/java \
+      -DCMAKE_TOOLCHAIN_FILE=/build/docker/toolchain-aarch64-clang.cmake \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+      -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+      -DVALHALLA_SOURCE_DIR=/build \
+      -DVALHALLA_LIB_DIR=/out/lib/linux-arm64 \
+      -DJAVA_HOME="${JAVA_HOME}" \
+      -DJAVA_INCLUDE_PATH="${JAVA_HOME}/include" \
+      -DJAVA_INCLUDE_PATH2="${JAVA_HOME}/include/linux" \
+      -DJAVA_AWT_INCLUDE_PATH="${JAVA_HOME}/include" \
+      -DJAVA_AWT_LIBRARY=NotNeeded \
+      -DJAVA_JVM_LIBRARY=NotNeeded && \
+    cmake --build build-jni-arm64 -j"$(nproc)" && \
+    cp build-jni-arm64/libs/native/libvalhalla_jni.so /out/lib/linux-arm64/
+
+# Fail the build if anything staged is not an arm64 binary, or if libvalhalla
+# links libraries the amd64 build does not need (see --as-needed in the
+# toolchain file): consumers' runtime images do not ship them.
+RUN file /out/lib/linux-arm64/* \
+ && ! file /out/lib/linux-arm64/* | grep -v 'ARM aarch64' \
+ && llvm-readelf-18 -d /out/lib/linux-arm64/libvalhalla.so | grep NEEDED \
+ && ! llvm-readelf-18 -d /out/lib/linux-arm64/libvalhalla.so | grep NEEDED \
+      | grep -E 'libminizip|librttopo|libfreexl|libproj|libxml2|libssl' \
+ && echo "✅ arm64 native libs verified"
 
 # ============================================
 # Stage 1: Builder
@@ -165,6 +273,11 @@ RUN MULTIARCH=$(gcc-13 -print-multiarch) && \
         echo "❌ libprotobuf-lite.so.* not found — check build dependencies" && exit 1; \
     fi
 
+# ── Step F2: Add the cross-compiled arm64 native libs ───────────────────────
+# Placed right before Gradle so a change in the arm64 stage does not invalidate
+# the amd64 compile layers above.
+COPY --from=arm64-natives /out/lib/linux-arm64/ src/bindings/java/src/main/resources/lib/linux-arm64/
+
 # ── Step G: Build JAR with Gradle (skip tests in Docker build) ───────────────
 RUN --mount=type=cache,target=/root/.gradle \
     cd src/bindings/java && \
@@ -179,6 +292,14 @@ RUN JAR=$(ls src/bindings/java/build/libs/valhalla-jni-*.jar 2>/dev/null \
         | grep -v sources | grep -v javadoc | head -1) && \
     test -n "$JAR" \
     || (echo "❌ valhalla-jni.jar not found!" && ls src/bindings/java/build/libs/ && exit 1)
+RUN JAR=$(ls src/bindings/java/build/libs/valhalla-jni-*.jar \
+        | grep -v sources | grep -v javadoc | head -1) && \
+    for arch in linux-amd64 linux-arm64; do \
+      for lib in libvalhalla_jni.so libvalhalla.so.3 libprotobuf-lite.so.23; do \
+        jar tf "$JAR" | grep -qx "lib/${arch}/${lib}" \
+          || { echo "❌ lib/${arch}/${lib} missing from $JAR"; exit 1; }; \
+      done; \
+    done && echo "✅ JAR bundles linux-amd64 and linux-arm64 native libs"
 
 # ============================================
 # Stage 2: Runtime

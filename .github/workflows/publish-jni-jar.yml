@@ -189,6 +189,16 @@ jobs:
           echo "✅ Native libs extracted to ${{ env.NATIVE_RESOURCES_DIR }}:"
           ls -lh "${{ env.NATIVE_RESOURCES_DIR }}"
 
+          # Same for the cross-compiled arm64 libs (Dockerfile.prod stage
+          # arm64-natives). unzip exits non-zero if the JAR has none, which
+          # fails the publish instead of shipping an amd64-only artifact.
+          ARM64_RESOURCES_DIR="$(dirname "${{ env.NATIVE_RESOURCES_DIR }}")/linux-arm64"
+          mkdir -p "${ARM64_RESOURCES_DIR}"
+          unzip -o /tmp/jni-jar/valhalla-jni.jar 'lib/linux-arm64/*.so*' -d /tmp/jni-unpack
+          cp /tmp/jni-unpack/lib/linux-arm64/*.so* "${ARM64_RESOURCES_DIR}/"
+          echo "✅ arm64 native libs extracted to ${ARM64_RESOURCES_DIR}:"
+          ls -lh "${ARM64_RESOURCES_DIR}"
+
           # Place libvalhalla_jni.so at the buildNative output path so the
           # onlyIf guard evaluates to true and CMake is skipped entirely
           NATIVE_BUILD_DIR="${{ env.GRADLE_DIR }}/build/libs/native/Release"
