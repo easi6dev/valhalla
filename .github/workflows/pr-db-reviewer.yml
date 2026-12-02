@@ -66,5 +66,5 @@ jobs:
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           LITELLM_API_KEY: ${{ secrets.ORG_LITELLM_API_KEY }}
           LITELLM_BASE_URL: ${{ secrets.ORG_LITELLM_ENDPOINT }}
-          LITELLM_MODEL: ${{ secrets.LITELLM_MODEL }}
+          LITELLM_MODEL: ${{ vars.LITELLM_MODEL }}
           HOT_TABLES_TOKEN: ${{ secrets.ORG_GITHUB_ACTION_CI_TOKEN }}
