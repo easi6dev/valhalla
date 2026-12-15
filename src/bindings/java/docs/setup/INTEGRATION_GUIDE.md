@@ -97,11 +97,13 @@ dependencies {
 ### Step 3: Native libraries
 
 Nothing to do. The published JAR bundles `libvalhalla_jni.so`, `libvalhalla.so*`
-and `libprotobuf-lite.so.23` under `lib/linux-amd64/` and extracts them at load
+and `libprotobuf-lite.so.23` under `lib/linux-amd64/` and `lib/linux-arm64/`,
+picks the directory matching `os.arch`, and extracts the libraries at load
 time. Do not copy `.so` files to `/usr/local/lib` or set `LD_LIBRARY_PATH` — a
 system copy can shadow the bundled one and cause a version mismatch.
 
-Only `linux-amd64` is shipped today.
+`linux-amd64` and `linux-arm64` are shipped. The arm64 libraries are
+cross-compiled with clang on the amd64 builder (see `docker/Dockerfile.prod`).
 
 ### Step 4: Use in Your Service
 

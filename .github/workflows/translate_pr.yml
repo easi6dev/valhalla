@@ -164,7 +164,7 @@ jobs:
         uses: actions/github-script@v9
         env:
           LITELLM_API_KEY: ${{ secrets.ORG_LITELLM_API_KEY }}
-          LITELLM_MODEL: ${{ secrets.LITELLM_MODEL }}
+          LITELLM_MODEL: ${{ vars.LITELLM_MODEL }}
           LITELLM_BASE_URL: ${{ secrets.ORG_LITELLM_ENDPOINT }}
         with:
           script: |
