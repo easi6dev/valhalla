@@ -651,6 +651,33 @@ _run_admin_build() {
     fi
 }
 
+# Builds timezones.sqlite once; an existing file is reused. Non-critical.
+_ensure_timezone_db() {
+    local tz_db="${VALHALLA_ADMIN_DIR}/timezones.sqlite"
+
+    if [[ -s "${tz_db}" ]]; then
+        log_info "Time zone DB present: ${tz_db} ($(du -sh "${tz_db}" | cut -f1))"
+        return 0
+    fi
+    if ! command -v valhalla_build_timezones &>/dev/null; then
+        log_warn "valhalla_build_timezones not available — tiles will build without time zones"
+        return 0
+    fi
+
+    log_info "Building time zone DB → ${tz_db}"
+    # The tool writes into (and cleans) its working directory.
+    local work_dir
+    work_dir="$(mktemp -d)"
+    if (cd "${work_dir}" && valhalla_build_timezones > "${tz_db}.tmp") && [[ -s "${tz_db}.tmp" ]]; then
+        mv "${tz_db}.tmp" "${tz_db}"
+        log_ok "Time zone DB built: $(du -sh "${tz_db}" | cut -f1)"
+    else
+        rm -f "${tz_db}.tmp"
+        log_warn "Time zone DB build failed — tiles will build without time zones"
+    fi
+    rm -rf "${work_dir}"
+}
+
 _run_docker_command() {
     local build_config="$1"
     local command="$2"
@@ -798,6 +825,8 @@ phase_build() {
     # never consumed it — tiles shipped without admin data. Non-critical: a
     # missing admin DB only degrades admin-scoped routing, so we continue.
     _run_admin_build "${build_config}" || log_warn "Admin build failed (non-critical — continuing)"
+
+    _ensure_timezone_db
 
     # Elevation tiles must exist BEFORE the tile build (region-provided step).
     # valhalla_build_tiles reads the Skadi .hgt(.gz) tiles from
@@ -952,6 +981,12 @@ phase_validate() {
         log_ok "Admin DB: $(du -sh "${VALHALLA_ADMIN_DIR}/admins.sqlite" | cut -f1)"
     else
         log_warn "Admin DB not found (non-critical)"
+    fi
+
+    if [[ -s "${VALHALLA_ADMIN_DIR}/timezones.sqlite" ]]; then
+        log_ok "Time zone DB: $(du -sh "${VALHALLA_ADMIN_DIR}/timezones.sqlite" | cut -f1)"
+    else
+        log_warn "Time zone DB not found — tiles have no time zones (non-critical)"
     fi
 
     local sample
