@@ -109,8 +109,25 @@ jobs:
             --argjson prNumber "${PR_NUMBER:-null}" \
             '{orgRepo: $orgRepo, branch: $branch, baseBranch: $baseBranch, prAuthor: $prAuthor, prNumber: $prNumber}'
           )"
+    - name: Wait for AI rebase of development
+      id: wait-ai-dev
+      if: steps.ai-rebase-dev.outcome == 'success'
+      continue-on-error: true
+      env:
+        TARGET_SHA: ${{ github.sha }}
+      run: |
+        for _ in $(seq 1 4); do
+          sleep 30
+          git fetch -q origin development || continue
+          if git merge-base --is-ancestor "$TARGET_SHA" origin/development; then
+            echo "development now contains $TARGET_SHA"
+            exit 0
+          fi
+        done
+        echo "development does not contain $TARGET_SHA after 2 minutes"
+        exit 1
     - name: Notify on failure
-      if: steps.ff-dev.outcome == 'failure' && steps.rebase-dev.outcome == 'failure'
+      if: steps.ff-dev.outcome == 'failure' && steps.rebase-dev.outcome == 'failure' && steps.wait-ai-dev.outcome != 'success'
       env:
         GH_TOKEN: ${{ secrets.ORG_GITHUB_ACTION_CI_TOKEN }}
         REPO: ${{ github.repository }}
@@ -225,8 +242,25 @@ jobs:
             --argjson prNumber "${PR_NUMBER:-null}" \
             '{orgRepo: $orgRepo, branch: $branch, baseBranch: $baseBranch, prAuthor: $prAuthor, prNumber: $prNumber}'
           )"
+    - name: Wait for AI rebase of test
+      id: wait-ai-test
+      if: steps.ai-rebase-test.outcome == 'success'
+      continue-on-error: true
+      env:
+        TARGET_SHA: ${{ github.sha }}
+      run: |
+        for _ in $(seq 1 4); do
+          sleep 30
+          git fetch -q origin test || continue
+          if git merge-base --is-ancestor "$TARGET_SHA" origin/test; then
+            echo "test now contains $TARGET_SHA"
+            exit 0
+          fi
+        done
+        echo "test does not contain $TARGET_SHA after 2 minutes"
+        exit 1
     - name: Notify on failure
-      if: steps.ff-test.outcome == 'failure' && steps.rebase-test.outcome == 'failure'
+      if: steps.ff-test.outcome == 'failure' && steps.rebase-test.outcome == 'failure' && steps.wait-ai-test.outcome != 'success'
       env:
         GH_TOKEN: ${{ secrets.ORG_GITHUB_ACTION_CI_TOKEN }}
         REPO: ${{ github.repository }}

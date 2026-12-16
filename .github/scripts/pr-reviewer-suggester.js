@@ -44,7 +44,7 @@ const COMMENT_MARKER = '<!-- reviewer-suggester -->';
 
 /** Org team whose members are eligible reviewers (both the contribution filter and the random pool). */
 const TEAM_ORG = 'easi6dev';
-const TEAM_SLUG = 'tada-backend-infra';
+const TEAM_SLUG = 'dev-global-tada-backend-infra';
 /** Repository that receives the periodic `[server] PR Stats Report` PRs. */
 const STATS_OWNER = 'easi6dev';
 const STATS_REPO = 'tada-pr-stats-report';
