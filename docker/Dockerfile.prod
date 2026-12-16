@@ -203,11 +203,11 @@ RUN --mount=type=cache,target=/root/.ccache \
     && cmake --build build-tiles \
          --target valhalla valhalla_build_tiles valhalla_build_admins \
          -j"$(nproc)" \
-    && cp build-tiles/valhalla_build_tiles build-tiles/valhalla_build_admins build-tiles/valhalla_build_extract build-tiles/valhalla_build_elevation /usr/local/bin/ \
+    && cp build-tiles/valhalla_build_tiles build-tiles/valhalla_build_admins build-tiles/valhalla_build_extract build-tiles/valhalla_build_elevation build-tiles/valhalla_build_timezones /usr/local/bin/ \
     && find build-tiles -name 'libvalhalla*.so*' -exec cp {} /usr/local/lib/ \; \
     && ldconfig \
     && mkdir -p /usr/local/share/valhalla \
-    && echo "✅ valhalla_build_tiles + valhalla_build_admins + valhalla_build_extract + valhalla_build_elevation installed"
+    && echo "✅ valhalla_build_tiles + valhalla_build_admins + valhalla_build_extract + valhalla_build_elevation + valhalla_build_timezones installed"
 
 # Smoke-test tile binaries
 RUN valhalla_build_tiles  --version 2>&1 | head -1 \
@@ -341,7 +341,8 @@ RUN apt-get update && apt-get install -y \
     # osmium-tool: required by scripts/regions/merge-osm.sh to merge the US
     # tri-state OSM extracts (run-tile-pipeline-us.sh). SG pipeline doesn't use it.
     # python3-pyosmium: used by apply_blocked_ways.py (Phase 1.5 road blocking).
-    jq wget curl ca-certificates unzip python3 osmium-tool python3-pyosmium \
+    # spatialite-bin: required by valhalla_build_timezones.
+    jq wget curl ca-certificates unzip python3 osmium-tool python3-pyosmium spatialite-bin \
     && rm -rf /var/lib/apt/lists/*
 
 # Install AWS CLI v2 — required for S3 sync in the tile pipeline.
@@ -368,6 +369,7 @@ COPY --from=builder /usr/local/bin/valhalla_build_tiles     /usr/local/bin/
 COPY --from=builder /usr/local/bin/valhalla_build_admins    /usr/local/bin/
 COPY --from=builder /usr/local/bin/valhalla_build_extract   /usr/local/bin/
 COPY --from=builder /usr/local/bin/valhalla_build_elevation /usr/local/bin/
+COPY --from=builder /usr/local/bin/valhalla_build_timezones /usr/local/bin/
 COPY --from=builder /usr/local/lib/libvalhalla*          /usr/local/lib/
 COPY --from=builder /usr/local/share/valhalla/           /usr/local/share/valhalla/
 
@@ -380,6 +382,9 @@ RUN valhalla_build_tiles  --version 2>&1 | head -1 \
  && valhalla_build_extract --help >/dev/null 2>&1 \
  && command -v valhalla_build_elevation >/dev/null \
  && valhalla_build_elevation --help >/dev/null 2>&1 \
+ && command -v valhalla_build_timezones >/dev/null \
+ && command -v spatialite >/dev/null \
+ && command -v spatialite_tool >/dev/null \
  && echo "✅ tile binaries verified in runtime stage"
 
 # Embed the tile generation pipeline scripts.
