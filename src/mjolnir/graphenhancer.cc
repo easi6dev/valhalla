@@ -507,6 +507,79 @@ bool IsUnreachable(GraphReader& reader, DirectedEdge& directededge) {
 }
 #endif
 
+// Takes auto and taxi access off drivable road groups smaller than min_nodes.
+void RemoveSmallNetworks(const boost::property_tree::ptree& mjolnir_config, uint32_t min_nodes) {
+  GraphReader reader(mjolnir_config);
+  auto tiles = reader.GetTileSet(TileHierarchy::levels().back().level);
+  std::unordered_map<uint64_t, uint32_t> index;
+  std::vector<uint32_t> parent, size;
+  auto id_of = [&](const GraphId& node) {
+    auto found = index.emplace(node.value, static_cast<uint32_t>(parent.size()));
+    if (found.second) {
+      parent.push_back(parent.size());
+      size.push_back(1);
+    }
+    return found.first->second;
+  };
+  auto root = [&](uint32_t i) {
+    while (parent[i] != i) {
+      i = parent[i] = parent[parent[i]];
+    }
+    return i;
+  };
+  for (const auto& tile_id : tiles) {
+    graph_tile_ptr tile = reader.GetGraphTile(tile_id);
+    for (uint32_t i = 0; tile && i < tile->header()->nodecount(); i++) {
+      const NodeInfo* node = tile->node(i);
+      const DirectedEdge* edge = tile->directededge(node->edge_index());
+      for (uint32_t j = 0; j < node->edge_count(); j++, edge++) {
+        if ((edge->forwardaccess() | edge->reverseaccess()) & kAutoAccess) {
+          uint32_t a = root(id_of(GraphId(tile_id.tileid(), tile_id.level(), i)));
+          uint32_t b = root(id_of(edge->endnode()));
+          if (a != b) {
+            if (size[a] < size[b]) {
+              std::swap(a, b);
+            }
+            parent[b] = a;
+            size[a] += size[b];
+          }
+        }
+      }
+    }
+  }
+  uint32_t removed = 0;
+  for (const auto& tile_id : tiles) {
+    graph_tile_ptr tile = reader.GetGraphTile(tile_id);
+    if (!tile || tile->header()->nodecount() == 0) {
+      continue;
+    }
+    std::vector<NodeInfo> nodes(tile->node(0), tile->node(0) + tile->header()->nodecount());
+    std::vector<DirectedEdge> edges(tile->directededge(0),
+                                    tile->directededge(0) + tile->header()->directededgecount());
+    bool changed = false;
+    for (uint32_t i = 0; i < nodes.size(); i++) {
+      auto found = index.find(GraphId(tile_id.tileid(), tile_id.level(), i).value);
+      if (found == index.end() || size[root(found->second)] >= min_nodes) {
+        continue;
+      }
+      for (uint32_t j = 0; j < nodes[i].edge_count(); j++) {
+        DirectedEdge& edge = edges[nodes[i].edge_index() + j];
+        if ((edge.forwardaccess() | edge.reverseaccess()) & kAutoAccess) {
+          edge.set_forwardaccess(edge.forwardaccess() & ~(kAutoAccess | kTaxiAccess));
+          edge.set_reverseaccess(edge.reverseaccess() & ~(kAutoAccess | kTaxiAccess));
+          changed = true;
+          removed++;
+        }
+      }
+    }
+    if (changed) {
+      GraphTileBuilder(reader.tile_dir(), tile_id, false).Update(nodes, edges);
+    }
+  }
+  LOG_INFO("Removed auto access from " + std::to_string(removed) +
+           " edges in drivable groups under " + std::to_string(min_nodes) + " nodes");
+}
+
 // Test if this is a "not thru" edge. These are edges that enter a region that
 // has no exit other than the edge entering the region
 bool IsNotThruEdge(GraphReader& reader, const GraphId& startnode, DirectedEdge& directededge) {
@@ -1418,6 +1491,10 @@ void GraphEnhancer::Enhance(const boost::property_tree::ptree& pt,
   // Create a randomized queue of tiles to work from
   std::deque<GraphId> tempqueue;
   boost::property_tree::ptree mjolnir_config = pt.get_child("mjolnir");
+  auto min_nodes = mjolnir_config.get<uint32_t>("data_processing.min_drivable_network_nodes", 0);
+  if (min_nodes > 0) {
+    RemoveSmallNetworks(mjolnir_config, min_nodes);
+  }
   auto local_level = TileHierarchy::levels().back().level;
   GraphReader reader(mjolnir_config);
   auto local_tiles = reader.GetTileSet(local_level);
