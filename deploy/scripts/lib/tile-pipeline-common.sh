@@ -159,6 +159,7 @@ _reject_unsafe_docker_image() {
 PIPELINE_START_TIME=""
 PIPELINE_EXIT_CODE=0
 PHASE_REACHED=""
+PIPELINE_COMPLETED=false
 
 on_exit() {
     local exit_code=$?
@@ -174,6 +175,10 @@ on_exit() {
 
     local status="SUCCESS"
     [[ ${exit_code} -ne 0 ]] && status="FAILED"
+    # A run killed by a signal reaches here with exit code 0, before its last phase.
+    if [[ ${exit_code} -eq 0 && -n "${PHASE_REACHED}" && "${PIPELINE_COMPLETED}" != true ]]; then
+        status="INTERRUPTED"
+    fi
 
     echo ""
     echo -e "${BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
@@ -1491,6 +1496,7 @@ run_pipeline() {
     done
 
     log_ok "${COMPLETION_LABEL}v${VERSION_TAG}"
+    PIPELINE_COMPLETED=true
     exit ${PIPELINE_EXIT_CODE}
 }
 
