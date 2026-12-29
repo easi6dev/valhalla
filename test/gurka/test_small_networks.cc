@@ -27,6 +27,31 @@ gurka::map build(const std::string& name, const std::string& min_nodes) {
                            {{"mjolnir.data_processing.min_drivable_network_nodes", min_nodes}});
 }
 
+const std::string oneway_map = R"(
+    A--B--C--D--E
+
+       F  H  J
+       G     I
+)";
+const gurka::ways oneway_ways = {
+    {"AB", {{"highway", "residential"}}},
+    {"BC", {{"highway", "residential"}}},
+    {"CD", {{"highway", "residential"}}},
+    {"DE", {{"highway", "residential"}}},
+    {"BF", {{"highway", "residential"}, {"oneway", "yes"}}},
+    {"FG", {{"highway", "residential"}, {"oneway", "yes"}}},
+    {"BH", {{"highway", "residential"}, {"oneway", "yes"}}},
+    {"HD", {{"highway", "residential"}, {"oneway", "yes"}}},
+    {"IJ", {{"highway", "residential"}, {"oneway", "yes"}}},
+    {"JD", {{"highway", "residential"}, {"oneway", "yes"}}},
+};
+
+gurka::map build_oneway(const std::string& name) {
+  const auto layout = gurka::detail::map_to_coordinates(oneway_map, 100);
+  return gurka::buildtiles(layout, oneway_ways, {}, {}, "test/data/gurka_small_networks_" + name,
+                           {{"mjolnir.data_processing.min_drivable_network_nodes", "3"}});
+}
+
 uint32_t access_of(const gurka::map& map, const std::string& begin, const std::string& end) {
   baldr::GraphReader reader(map.config.get_child("mjolnir"));
   const auto* edge = std::get<1>(gurka::findEdgeByNodes(reader, map.nodes, begin, end));
@@ -92,4 +117,45 @@ TEST(SmallNetworks, OffWhenZero) {
   auto map = build("zero", "0");
 
   EXPECT_TRUE(access_of(map, "X", "Y") & baldr::kAutoAccess);
+}
+
+TEST(SmallNetworks, RemovesOneWayDeadEnd) {
+  auto map = build_oneway("oneway_dead_end");
+
+  EXPECT_FALSE(access_of(map, "B", "F") & (baldr::kAutoAccess | baldr::kTaxiAccess));
+  EXPECT_FALSE(access_of(map, "F", "G") & (baldr::kAutoAccess | baldr::kTaxiAccess));
+  EXPECT_TRUE(access_of(map, "B", "F") & baldr::kPedestrianAccess);
+}
+
+TEST(SmallNetworks, KeepsOneWayStreetThatRejoins) {
+  auto map = build_oneway("oneway_rejoins");
+
+  EXPECT_TRUE(access_of(map, "B", "H") & baldr::kAutoAccess);
+  EXPECT_TRUE(access_of(map, "H", "D") & baldr::kAutoAccess);
+  auto result = gurka::do_action(valhalla::Options::route, map, {"A", "E"}, "auto");
+  gurka::assert::raw::expect_path(result, {"AB", "BC", "CD", "DE"});
+}
+
+TEST(SmallNetworks, RemovesOneWayRoadThatCannotBeEntered) {
+  auto map = build_oneway("oneway_no_entry");
+
+  EXPECT_FALSE(access_of(map, "I", "J") & (baldr::kAutoAccess | baldr::kTaxiAccess));
+  EXPECT_FALSE(access_of(map, "J", "D") & (baldr::kAutoAccess | baldr::kTaxiAccess));
+}
+
+TEST(SmallNetworks, PointOnOneWayDeadEndStillGetsRoute) {
+  auto map = build_oneway("oneway_snap");
+
+  for (const std::string costing : {"auto", "taxi"}) {
+    EXPECT_NO_THROW(gurka::do_action(valhalla::Options::route, map, {"G", "E"}, costing));
+    EXPECT_NO_THROW(gurka::do_action(valhalla::Options::route, map, {"A", "I"}, costing));
+  }
+}
+
+TEST(SmallNetworks, KeepsOtherAccessOnOneWayDeadEnd) {
+  auto map = build_oneway("oneway_other_modes");
+
+  EXPECT_TRUE(access_of(map, "F", "G") & baldr::kMotorcycleAccess);
+  auto result = gurka::do_action(valhalla::Options::route, map, {"B", "G"}, "motorcycle");
+  gurka::assert::raw::expect_path(result, {"BF", "FG"});
 }
