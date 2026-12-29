@@ -10,6 +10,9 @@
     "reclassify_links": true,
     "shortcuts": true,
     "hierarchy": true,
+    "data_processing": {
+      "min_drivable_network_nodes": 200
+    },
     "logging": {
       "type": "std_out",
       "color": true

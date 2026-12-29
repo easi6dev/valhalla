@@ -22,6 +22,7 @@
 
 #include <ankerl/unordered_dense.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <future>
@@ -29,6 +30,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <queue>
 #include <random>
 #include <set>
@@ -507,46 +509,92 @@ bool IsUnreachable(GraphReader& reader, DirectedEdge& directededge) {
 }
 #endif
 
-// Takes auto and taxi access off drivable road groups smaller than min_nodes.
+// Takes auto and taxi access off groups of nodes, mutually reachable by car, under min_nodes.
 void RemoveSmallNetworks(const boost::property_tree::ptree& mjolnir_config, uint32_t min_nodes) {
   GraphReader reader(mjolnir_config);
   auto tiles = reader.GetTileSet(TileHierarchy::levels().back().level);
   std::unordered_map<uint64_t, uint32_t> index;
-  std::vector<uint32_t> parent, size;
   auto id_of = [&](const GraphId& node) {
-    auto found = index.emplace(node.value, static_cast<uint32_t>(parent.size()));
-    if (found.second) {
-      parent.push_back(parent.size());
-      size.push_back(1);
-    }
-    return found.first->second;
+    return index.emplace(node.value, static_cast<uint32_t>(index.size())).first->second;
   };
-  auto root = [&](uint32_t i) {
-    while (parent[i] != i) {
-      i = parent[i] = parent[parent[i]];
-    }
-    return i;
-  };
+  std::vector<std::pair<uint32_t, uint32_t>> links;
   for (const auto& tile_id : tiles) {
     graph_tile_ptr tile = reader.GetGraphTile(tile_id);
     for (uint32_t i = 0; tile && i < tile->header()->nodecount(); i++) {
       const NodeInfo* node = tile->node(i);
       const DirectedEdge* edge = tile->directededge(node->edge_index());
       for (uint32_t j = 0; j < node->edge_count(); j++, edge++) {
-        if ((edge->forwardaccess() | edge->reverseaccess()) & kAutoAccess) {
-          uint32_t a = root(id_of(GraphId(tile_id.tileid(), tile_id.level(), i)));
-          uint32_t b = root(id_of(edge->endnode()));
-          if (a != b) {
-            if (size[a] < size[b]) {
-              std::swap(a, b);
-            }
-            parent[b] = a;
-            size[a] += size[b];
-          }
+        uint32_t a = id_of(GraphId(tile_id.tileid(), tile_id.level(), i));
+        uint32_t b = id_of(edge->endnode());
+        if (edge->forwardaccess() & kAutoAccess) {
+          links.emplace_back(a, b);
+        }
+        if (edge->reverseaccess() & kAutoAccess) {
+          links.emplace_back(b, a);
         }
       }
     }
   }
+  std::sort(links.begin(), links.end());
+  const uint32_t count = index.size();
+  std::vector<uint32_t> first(count + 1, 0);
+  for (const auto& link : links) {
+    first[link.first + 1]++;
+  }
+  std::partial_sum(first.begin(), first.end(), first.begin());
+
+  // Tarjan's strongly connected components, without recursion
+  const uint32_t kNoGroup = std::numeric_limits<uint32_t>::max();
+  std::vector<uint32_t> next(first.begin(), first.end() - 1), order(count, 0), low(count, 0),
+      group(count, kNoGroup), group_size, open, path;
+  uint32_t visited = 0;
+  for (uint32_t start = 0; start < count; start++) {
+    if (order[start]) {
+      continue;
+    }
+    path.push_back(start);
+    while (!path.empty()) {
+      uint32_t node = path.back();
+      if (!order[node]) {
+        order[node] = low[node] = ++visited;
+        open.push_back(node);
+      }
+      bool descended = false;
+      while (next[node] < first[node + 1]) {
+        uint32_t other = links[next[node]++].second;
+        if (!order[other]) {
+          path.push_back(other);
+          descended = true;
+          break;
+        }
+        if (group[other] == kNoGroup) {
+          low[node] = std::min(low[node], order[other]);
+        }
+      }
+      if (descended) {
+        continue;
+      }
+      if (low[node] == order[node]) {
+        uint32_t members = 0, member;
+        do {
+          member = open.back();
+          open.pop_back();
+          group[member] = group_size.size();
+          members++;
+        } while (member != node);
+        group_size.push_back(members);
+      }
+      path.pop_back();
+      if (!path.empty()) {
+        low[path.back()] = std::min(low[path.back()], low[node]);
+      }
+    }
+  }
+  auto is_small = [&](const GraphId& node) {
+    auto found = index.find(node.value);
+    return found != index.end() && group_size[group[found->second]] < min_nodes;
+  };
+
   uint32_t removed = 0;
   for (const auto& tile_id : tiles) {
     graph_tile_ptr tile = reader.GetGraphTile(tile_id);
@@ -558,13 +606,11 @@ void RemoveSmallNetworks(const boost::property_tree::ptree& mjolnir_config, uint
                                     tile->directededge(0) + tile->header()->directededgecount());
     bool changed = false;
     for (uint32_t i = 0; i < nodes.size(); i++) {
-      auto found = index.find(GraphId(tile_id.tileid(), tile_id.level(), i).value);
-      if (found == index.end() || size[root(found->second)] >= min_nodes) {
-        continue;
-      }
+      bool small = is_small(GraphId(tile_id.tileid(), tile_id.level(), i));
       for (uint32_t j = 0; j < nodes[i].edge_count(); j++) {
         DirectedEdge& edge = edges[nodes[i].edge_index() + j];
-        if ((edge.forwardaccess() | edge.reverseaccess()) & kAutoAccess) {
+        if (((edge.forwardaccess() | edge.reverseaccess()) & kAutoAccess) &&
+            (small || is_small(edge.endnode()))) {
           edge.set_forwardaccess(edge.forwardaccess() & ~(kAutoAccess | kTaxiAccess));
           edge.set_reverseaccess(edge.reverseaccess() & ~(kAutoAccess | kTaxiAccess));
           changed = true;
