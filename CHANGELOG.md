@@ -3,6 +3,11 @@
 * **Bug Fix**
 * **Enhancement**
 
+## Release Date: 2027-01-01 Valhalla v2026.13.0.315
+* **Removed**
+* **Bug Fix**
+* **Enhancement**
+
 ## Release Date: 2026-10-01 Valhalla 3.9.1
 * **Removed**
    * REMOVED: Unused elevation for shortucs and ferry/tunnel/bridge edges [#6340](https://github.com/valhalla/valhalla/pull/6340)
